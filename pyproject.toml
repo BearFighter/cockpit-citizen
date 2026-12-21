@@ -1,0 +1,31 @@
+﻿[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cockpit-citizen"
+version = "0.1.0"
+description = "Local Star Citizen sim cockpit bridge: telemetry-driven FFB, input combining, and binding assist."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+  "grpcio>=1.60",
+  "protobuf>=4.25",
+  "PySide6>=6.6",
+  "pywin32>=306; platform_system == 'Windows'",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "grpcio-tools>=1.60",
+  "pyinstaller>=6.0",
+]
+
+[project.scripts]
+cockpit-citizen = "app.main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*", "core*"]

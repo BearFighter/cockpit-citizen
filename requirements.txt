@@ -1,0 +1,4 @@
+﻿grpcio>=1.60
+protobuf>=4.25
+PySide6>=6.6
+pywin32>=306; platform_system == "Windows"

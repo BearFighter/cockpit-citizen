@@ -1,0 +1,19 @@
+﻿# Example profile (MVP placeholder)
+# Profiles will be JSON; this documents the intended shape.
+{
+  "name": "G940 - SC Flight (default)",
+  "context": "ship_flight",
+  "device": {
+    "backend": "directinput",
+    "match": "G940"
+  },
+  "ffb": {
+    "master_gain": 1.0,
+    "gunfire_gain": 1.0,
+    "resistance_gain": 1.0,
+    "damper_gain": 1.0,
+    "stick_shaker_gain": 1.0,
+    "deadzone": 0.02
+  },
+  "notes": "MVP profile. Tune against real G940/SideWinder feel. Mapping is based on SC force_feedback frame (angular resistance/damping, gunfire, stick_shaker)."
+}
