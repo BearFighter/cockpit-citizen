@@ -27,3 +27,6 @@ Thumbs.db
 # Downloaded SDK/tools
 /tools/starcitizen-sdk/
 
+/config.json
+/_tmp_*.py
+

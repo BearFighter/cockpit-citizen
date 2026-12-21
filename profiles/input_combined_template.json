@@ -1,0 +1,13 @@
+﻿{
+  "name": "SC Combined vJoy (template)",
+  "description": "Template: map physical HOTAS/wheel/pedals into one vJoy device for Star Citizen. Fill device names/IDs from device list.",
+  "vjoy_device_id": 1,
+  "axes": [
+    {"source_device": "G940 Joystick", "source_axis": "X", "vjoy_device": 1, "target_axis": "X", "invert": false, "deadzone": 0.02, "curve": 1.2, "min_out": 0.0, "max_out": 1.0, "enabled": true},
+    {"source_device": "G940 Joystick", "source_axis": "Y", "vjoy_device": 1, "target_axis": "Y", "invert": false, "deadzone": 0.02, "curve": 1.2, "min_out": 0.0, "max_out": 1.0, "enabled": true},
+    {"source_device": "Pedals", "source_axis": "Z", "vjoy_device": 1, "target_axis": "RZ", "invert": false, "deadzone": 0.01, "curve": 1.0, "min_out": 0.0, "max_out": 1.0, "enabled": false}
+  ],
+  "buttons": [
+    {"source_device": "G940 Joystick", "source_button": 1, "vjoy_device": 1, "target_button": 1, "mode": "momentary", "enabled": true}
+  ]
+}

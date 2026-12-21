@@ -1,0 +1,13 @@
+﻿{
+  "name": "Ground Vehicle (default)",
+  "context": "ground_vehicle",
+  "ffb": {
+    "master_gain": 0.8,
+    "gunfire_gain": 0.5,
+    "resistance_gain": 0.6,
+    "damper_gain": 0.4,
+    "stick_shaker_gain": 0.5,
+    "deadzone": 0.02
+  },
+  "notes": "Placeholder. Tune against real ground-vehicle telemetry."
+}

@@ -20,6 +20,10 @@ from core.state.model import TelemetryState
 from core.telemetry.client import TelemetryClient, TelemetryConfig
 from core.telemetry.diagnostics import DiagnosticRecorder
 from core.profiles.store import save_profile, load_profile
+from core.profiles.config import AppConfig, load_config, save_config
+from core.input.devices import list_joysticks_winmm
+from core.input.vjoy import VJoyDevice
+from app.widgets.mfd_widget import ShipStatusWidget
 
 log = logging.getLogger(__name__)
 
@@ -27,8 +31,11 @@ log = logging.getLogger(__name__)
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Cockpit Citizen (MVP scaffold)")
-        self.resize(900, 640)
+        self.setWindowTitle("Cockpit Citizen")
+        self.resize(980, 760)
+
+        self.config_path = _ROOT / "config.json"
+        self.cfg: AppConfig = load_config(self.config_path)
 
         self.state = TelemetryState()
         self.engine = FFBEngine()
@@ -36,6 +43,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.backend.open()
         self.client: TelemetryClient | None = None
         self.recorder: DiagnosticRecorder | None = None
+        self._last_context: str | None = None
 
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -47,15 +55,15 @@ class MainWindow(QtWidgets.QMainWindow):
         # Connection box
         conn = QtWidgets.QGroupBox("Star Citizen Telemetry (local gRPC)")
         form = QtWidgets.QFormLayout(conn)
-        self.host_edit = QtWidgets.QLineEdit("127.0.0.1")
+        self.host_edit = QtWidgets.QLineEdit(self.cfg.host)
         self.port_edit = QtWidgets.QSpinBox()
         self.port_edit.setRange(1024, 65535)
-        self.port_edit.setValue(2942)
+        self.port_edit.setValue(int(self.cfg.port))
         self.pass_edit = QtWidgets.QLineEdit()
         self.pass_edit.setPlaceholderText("Telemetry passphrase (from in-game options)")
         self.pass_edit.setEchoMode(QtWidgets.QLineEdit.Password)
-        self.stub_edit = QtWidgets.QLineEdit("sc.game.telemetry.v1.api_pb2_grpc")
-        self.req_edit = QtWidgets.QLineEdit("sc.game.telemetry.v1.api_pb2")
+        self.stub_edit = QtWidgets.QLineEdit(self.cfg.stub_module)
+        self.req_edit = QtWidgets.QLineEdit(self.cfg.request_module)
         form.addRow("Host", self.host_edit)
         form.addRow("Port", self.port_edit)
         form.addRow("Passphrase", self.pass_edit)
@@ -66,8 +74,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.connect_btn = QtWidgets.QPushButton("Connect")
         self.disconnect_btn = QtWidgets.QPushButton("Disconnect")
         self.disconnect_btn.setEnabled(False)
+        self.devices_btn = QtWidgets.QPushButton("Detect devices")
         btn_row.addWidget(self.connect_btn)
         btn_row.addWidget(self.disconnect_btn)
+        btn_row.addWidget(self.devices_btn)
         form.addRow(btn_row)
         layout.addWidget(conn)
 
@@ -89,7 +99,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # Vehicle / MFD (non-FFB telemetry)
         mfd = QtWidgets.QGroupBox("Vehicle / MFD (telemetry)")
-        mfd_form = QtWidgets.QFormLayout(mfd)
+        mfd_layout = QtWidgets.QVBoxLayout(mfd)
+        self.ship_status_widget = ShipStatusWidget()
+        mfd_layout.addWidget(self.ship_status_widget)
+        mfd_form = QtWidgets.QFormLayout()
         self.mfd_ship_label = QtWidgets.QLabel("-")
         self.mfd_health_label = QtWidgets.QLabel("-")
         self.mfd_shields_label = QtWidgets.QLabel("-")
@@ -104,6 +117,7 @@ class MainWindow(QtWidgets.QMainWindow):
         mfd_form.addRow("Flight", self.mfd_flight_label)
         mfd_form.addRow("Power", self.mfd_power_label)
         mfd_form.addRow("Weapons/CM", self.mfd_weapons_label)
+        mfd_layout.addLayout(mfd_form)
         layout.addWidget(mfd)
 
         # FFB tuning
@@ -138,11 +152,14 @@ class MainWindow(QtWidgets.QMainWindow):
         diag_layout = QtWidgets.QVBoxLayout(diag)
         diag_row = QtWidgets.QHBoxLayout()
         self.record_check = QtWidgets.QCheckBox("Record JSONL telemetry dump while connected")
-        self.record_check.setChecked(True)
+        self.record_check.setChecked(bool(self.cfg.auto_record_diagnostics))
+        self.auto_profile_check = QtWidgets.QCheckBox("Auto-switch profile by context")
+        self.auto_profile_check.setChecked(bool(self.cfg.auto_switch_profiles))
         self.open_logs_btn = QtWidgets.QPushButton("Open logs folder")
         self.diag_summary_label = QtWidgets.QLabel("Frames: 0 | Sections: - | Fields: 0")
         self.diag_summary_label.setWordWrap(True)
         diag_row.addWidget(self.record_check)
+        diag_row.addWidget(self.auto_profile_check)
         diag_row.addWidget(self.open_logs_btn)
         diag_layout.addLayout(diag_row)
         diag_layout.addWidget(self.diag_summary_label)
@@ -161,6 +178,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.open_logs_btn.clicked.connect(self._open_logs)
         self.save_profile_btn.clicked.connect(self._save_profile)
         self.load_profile_btn.clicked.connect(self._load_profile)
+        self.devices_btn.clicked.connect(self._show_devices)
         for s in (self.master_slider, self.gunfire_slider, self.resistance_slider, self.damper_slider, self.shaker_slider):
             s.valueChanged.connect(self._sync_engine)
 
@@ -223,13 +241,38 @@ class MainWindow(QtWidgets.QMainWindow):
         logs.mkdir(parents=True, exist_ok=True)
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(logs)))
 
+    def _show_devices(self) -> None:
+        lines = []
+        try:
+            joys = list_joysticks_winmm()
+            if joys:
+                lines.append("Detected joysticks (winmm):")
+                for j in joys:
+                    lines.append(f"  [{j.index}] {j.name}  axes={j.axes} buttons={j.buttons}")
+            else:
+                lines.append("No joysticks detected via winmm.")
+        except Exception as e:
+            lines.append(f"Joystick enumeration error: {e}")
+
+        try:
+            vj = VJoyDevice(1)
+            st = vj.load()
+            lines.append("")
+            lines.append(f"vJoy: available={st.available} enabled={st.enabled} version={st.version} error={st.error}")
+        except Exception as e:
+            lines.append(f"vJoy check error: {e}")
+
+        QtWidgets.QMessageBox.information(self, "Devices", "\n".join(lines))
+
     def connect_telemetry(self) -> None:
+        self._sync_config_from_ui()
+        save_config(self.config_path, self.cfg)
         cfg = TelemetryConfig(
-            host=self.host_edit.text().strip() or "127.0.0.1",
-            port=int(self.port_edit.value()),
+            host=self.cfg.host,
+            port=int(self.cfg.port),
             passphrase=self.pass_edit.text(),
-            stub_module=self.stub_edit.text().strip() or "sc.game.telemetry.v1.api_pb2_grpc",
-            request_module=self.req_edit.text().strip() or "sc.game.telemetry.v1.api_pb2",
+            stub_module=self.cfg.stub_module,
+            request_module=self.cfg.request_module,
         )
         self.recorder = DiagnosticRecorder(out_dir=_ROOT / "logs") if self.record_check.isChecked() else None
         self.client = TelemetryClient(cfg, on_state=self._on_state, recorder=self.recorder)
@@ -325,6 +368,7 @@ class MainWindow(QtWidgets.QMainWindow):
             )
         else:
             self.mfd_weapons_label.setText("-")
+        self.ship_status_widget.set_state(state)
         ff = state.force_feedback
         self.ffb_label.setText(
             f"present={ff.present} gunfire={ff.gunfire:.2f} shaker={ff.stick_shaker:.2f} "
@@ -341,7 +385,30 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as e:
             self.backend_status.setText(f"Backend error: {e}")
 
+        self._maybe_auto_switch_profile(state)
         self._refresh_diagnostics()
+
+    def _maybe_auto_switch_profile(self, state: TelemetryState) -> None:
+        if not self.auto_profile_check.isChecked():
+            return
+        ctx = state.context.value
+        if not ctx or ctx == self._last_context:
+            return
+        self._last_context = ctx
+        profiles_dir = _ROOT / self.cfg.profiles_dir
+        # Convention: context_<context>.json
+        candidate = profiles_dir / f"context_{ctx}.json"
+        if candidate.exists():
+            try:
+                load_profile(candidate, self.engine)
+                self.master_slider.setValue(int(self.engine.master_gain * 100))
+                self.gunfire_slider.setValue(int(self.engine.gunfire_gain * 100))
+                self.resistance_slider.setValue(int(self.engine.resistance_gain * 100))
+                self.damper_slider.setValue(int(self.engine.damper_gain * 100))
+                self.shaker_slider.setValue(int(self.engine.stick_shaker_gain * 100))
+                self.status_label.setText(f"{state.status} (profile: {candidate.name})")
+            except Exception as e:
+                self.error_label.setText(f"Profile switch failed: {e}")
 
     def _refresh_diagnostics(self) -> None:
         rec = self.recorder
@@ -383,10 +450,25 @@ class MainWindow(QtWidgets.QMainWindow):
                 body = body[:10000] + "\n... (trimmed; full frame in JSONL log)"
             self.diag_text.setPlainText(header + "\n\nLATEST FRAME (JSON):\n" + body)
 
+    def _sync_config_from_ui(self) -> None:
+        self.cfg.host = self.host_edit.text().strip() or "127.0.0.1"
+        self.cfg.port = int(self.port_edit.value())
+        self.cfg.stub_module = self.stub_edit.text().strip() or self.cfg.stub_module
+        self.cfg.request_module = self.req_edit.text().strip() or self.cfg.request_module
+        self.cfg.auto_record_diagnostics = self.record_check.isChecked()
+        self.cfg.auto_switch_profiles = self.auto_profile_check.isChecked()
+
     def closeEvent(self, event) -> None:  # noqa: N802
+        try:
+            self._sync_config_from_ui()
+            save_config(self.config_path, self.cfg)
+        except Exception:
+            pass
         try:
             if self.client:
                 self.client.stop()
+            if self.recorder:
+                self.recorder.close()
             self.backend.close()
         finally:
             super().closeEvent(event)
