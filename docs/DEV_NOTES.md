@@ -22,6 +22,16 @@
 - Microsoft SideWinder Force Feedback 2 - secondary HID PID/DirectInput FFB target.
 - Fanatec wheelbase + Thrustmaster wheel + generic pedals - later backends/input mapping.
 
+## Schema facts (CIG proto, vendored v1)
+- `ForceFeedbackFrame` (TelemetryStreamResponse field 7): `angular`/`linear` axes each have `resistance`+`damping` (0-1). `gunfire` = weapon fire recoil intensity (0-1). `stick_shaker` = stall/danger warning (0-1). This is the documented FFB/haptic source.
+- `WeaponsFrame`: weapon state is `name`, `is_powered`, `ready_to_fire`, `contained_in_preset` only. No ammo count / firing-state / heat in this schema. Countermeasures have `type`+`amount`. 
+- `EventsFrame`: actor spawn/dead/enter_seat/leave_seat/respawn/downed only. No weapon-fire event.
+- `VehicleFrame`: includes overall `health` (0-1), `shields.level` + per-face ratios, power groups, fuel/boost, flight instruments (speed/g/altitude/atmo density/etc.), IFCS, annunciators, doors/gear/vtol/quantum/master_mode. No per-component/part HP list.
+
+## Live capture finding (2026-12-21, LIVE build 13459838, 9951 frames)
+- Sections seen: header, game, actor, vehicle, weapons, events. `force_feedback` and `turret` not observed in that capture.
+- Because schema defines `force_feedback.gunfire` as the firing signal and weapons has no ammo/fire fields, gunfire vibration depends on receiving `force_feedback`. Next diagnostic: capture while actively firing and confirm whether/when `force_feedback` is emitted on this build. Do not guess; confirm from capture.
+
 ## Safety / honesty
 - Do not send fake FFB commands to unknown devices; default to Debug backend.
 - Treat schema as build-specific; handle missing fields gracefully.
