@@ -19,6 +19,7 @@ from core.ffb.engine import FFBEngine
 from core.state.model import TelemetryState
 from core.telemetry.client import TelemetryClient, TelemetryConfig
 from core.telemetry.diagnostics import DiagnosticRecorder
+from core.profiles.store import save_profile, load_profile
 
 log = logging.getLogger(__name__)
 
@@ -36,8 +37,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.client: TelemetryClient | None = None
         self.recorder: DiagnosticRecorder | None = None
 
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        self.setCentralWidget(scroll)
         root = QtWidgets.QWidget()
-        self.setCentralWidget(root)
+        scroll.setWidget(root)
         layout = QtWidgets.QVBoxLayout(root)
 
         # Connection box
@@ -83,6 +87,25 @@ class MainWindow(QtWidgets.QMainWindow):
         live_form.addRow("Error", self.error_label)
         layout.addWidget(live)
 
+        # Vehicle / MFD (non-FFB telemetry)
+        mfd = QtWidgets.QGroupBox("Vehicle / MFD (telemetry)")
+        mfd_form = QtWidgets.QFormLayout(mfd)
+        self.mfd_ship_label = QtWidgets.QLabel("-")
+        self.mfd_health_label = QtWidgets.QLabel("-")
+        self.mfd_shields_label = QtWidgets.QLabel("-")
+        self.mfd_flight_label = QtWidgets.QLabel("-")
+        self.mfd_power_label = QtWidgets.QLabel("-")
+        self.mfd_weapons_label = QtWidgets.QLabel("-")
+        for lbl in (self.mfd_ship_label, self.mfd_health_label, self.mfd_shields_label, self.mfd_flight_label, self.mfd_power_label, self.mfd_weapons_label):
+            lbl.setWordWrap(True)
+        mfd_form.addRow("Ship", self.mfd_ship_label)
+        mfd_form.addRow("Health", self.mfd_health_label)
+        mfd_form.addRow("Shields", self.mfd_shields_label)
+        mfd_form.addRow("Flight", self.mfd_flight_label)
+        mfd_form.addRow("Power", self.mfd_power_label)
+        mfd_form.addRow("Weapons/CM", self.mfd_weapons_label)
+        layout.addWidget(mfd)
+
         # FFB tuning
         tuning = QtWidgets.QGroupBox("FFB tuning (MVP: G940 / SideWinder FF2)")
         tune = QtWidgets.QFormLayout(tuning)
@@ -102,6 +125,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.backend_status = QtWidgets.QLabel(self.backend.status())
         self.backend_status.setWordWrap(True)
         tune.addRow("Backend status", self.backend_status)
+        prof_row = QtWidgets.QHBoxLayout()
+        self.save_profile_btn = QtWidgets.QPushButton("Save profile")
+        self.load_profile_btn = QtWidgets.QPushButton("Load profile")
+        prof_row.addWidget(self.save_profile_btn)
+        prof_row.addWidget(self.load_profile_btn)
+        tune.addRow("Profile", prof_row)
         layout.addWidget(tuning)
 
         # Diagnostics / telemetry dump
@@ -130,6 +159,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.disconnect_btn.clicked.connect(self.disconnect_telemetry)
         self.backend_combo.currentIndexChanged.connect(self._change_backend)
         self.open_logs_btn.clicked.connect(self._open_logs)
+        self.save_profile_btn.clicked.connect(self._save_profile)
+        self.load_profile_btn.clicked.connect(self._load_profile)
         for s in (self.master_slider, self.gunfire_slider, self.resistance_slider, self.damper_slider, self.shaker_slider):
             s.valueChanged.connect(self._sync_engine)
 
@@ -166,6 +197,26 @@ class MainWindow(QtWidgets.QMainWindow):
             self.backend = LogBackend()
         self.backend.open()
         self.backend_status.setText(self.backend.status())
+
+    def _save_profile(self) -> None:
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save profile", str(_ROOT / "profiles"), "JSON (*.json)")
+        if not path:
+            return
+        save_profile(path, self.engine, name=Path(path).stem)
+        self.status_label.setText(f"Saved profile: {path}")
+
+    def _load_profile(self) -> None:
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load profile", str(_ROOT / "profiles"), "JSON (*.json)")
+        if not path:
+            return
+        load_profile(path, self.engine)
+        # reflect in sliders
+        self.master_slider.setValue(int(self.engine.master_gain * 100))
+        self.gunfire_slider.setValue(int(self.engine.gunfire_gain * 100))
+        self.resistance_slider.setValue(int(self.engine.resistance_gain * 100))
+        self.damper_slider.setValue(int(self.engine.damper_gain * 100))
+        self.shaker_slider.setValue(int(self.engine.stick_shaker_gain * 100))
+        self.status_label.setText(f"Loaded profile: {path}")
 
     def _open_logs(self) -> None:
         logs = _ROOT / "logs"
@@ -224,6 +275,56 @@ class MainWindow(QtWidgets.QMainWindow):
         if v.speed_mps is not None:
             vtxt += f"  speed={v.speed_mps:.1f} m/s"
         self.vehicle_label.setText(vtxt)
+
+        # MFD
+        ship = v.vehicle_name or "-"
+        if v.class_name:
+            ship += f" ({v.class_name})"
+        if v.vehicle_type:
+            ship += f" [{v.vehicle_type}]"
+        self.mfd_ship_label.setText(ship)
+        health = "-" if v.health is None else f"{v.health*100:.0f}% ({v.health:.3f})"
+        self.mfd_health_label.setText(health)
+        if v.shields.present:
+            faces = ", ".join(f"{f*100:.0f}%" for f in v.shields.faces) if v.shields.faces else "-"
+            lvl = "-" if v.shields.level is None else f"{v.shields.level*100:.0f}%"
+            self.mfd_shields_label.setText(f"level={lvl} faces=[{faces}]")
+        else:
+            self.mfd_shields_label.setText("-")
+        fl = v.flight
+        parts = []
+        if v.speed_mps is not None: parts.append(f"spd={v.speed_mps:.1f}m/s")
+        if fl.atmospheric_density is not None: parts.append(f"atmo={fl.atmospheric_density:.2f}")
+        if fl.radar_altitude is not None: parts.append(f"rAlt={fl.radar_altitude:.0f}")
+        if fl.heading_deg is not None: parts.append(f"hdg={fl.heading_deg:.0f}")
+        if fl.vertical_speed_mps is not None: parts.append(f"vs={fl.vertical_speed_mps:.1f}")
+        if fl.boost_ratio is not None: parts.append(f"boost={fl.boost_ratio*100:.0f}%")
+        if fl.hydrogen_fuel is not None: parts.append(f"H={fl.hydrogen_fuel*100:.0f}%")
+        if fl.quantum_fuel is not None: parts.append(f"Q={fl.quantum_fuel*100:.0f}%")
+        if fl.gear_deployed is not None: parts.append(f"gear={'down' if fl.gear_deployed else 'up'}")
+        if fl.is_landed is not None: parts.append(f"landed={fl.is_landed}")
+        self.mfd_flight_label.setText("  ".join(parts) if parts else "-")
+        p = v.power
+        if p.present:
+            def onoff(x): return "-" if x is None else ("ON" if x else "OFF")
+            self.mfd_power_label.setText(
+                f"pwr={onoff(p.powerplants)} eng={onoff(p.engines)} shldGen={onoff(p.shield_generators)} "
+                f"shldEmit={onoff(p.shield_emitters)} cool={onoff(p.coolers)} sens={onoff(p.sensors)} "
+                f"life={onoff(p.life_support)} wpn={onoff(p.weapons)}"
+            )
+        else:
+            self.mfd_power_label.setText("-")
+        w = state.weapons
+        if w.present:
+            ready = sum(1 for x in w.weapons if x.ready_to_fire)
+            powered = sum(1 for x in w.weapons if x.is_powered)
+            names = ", ".join(x.name.split("_",1)[0] for x in w.weapons[:4]) if w.weapons else "-"
+            self.mfd_weapons_label.setText(
+                f"weapons={len(w.weapons)} powered={powered} ready={ready} decoys={w.decoy_count} noise={w.noise_count} "
+                f"gimbals_locked={w.gimbals_locked} [{names}]"
+            )
+        else:
+            self.mfd_weapons_label.setText("-")
         ff = state.force_feedback
         self.ffb_label.setText(
             f"present={ff.present} gunfire={ff.gunfire:.2f} shaker={ff.stick_shaker:.2f} "

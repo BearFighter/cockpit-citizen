@@ -10,12 +10,16 @@ import grpc
 
 from core.state.model import (
     AxisFeedback,
+    FlightState,
     ForceFeedbackState,
+    GameState,
+    PowerState,
+    ShieldsState,
     TelemetryState,
     VehicleContext,
     VehicleState,
+    WeaponSummary,
     WeaponsState,
-    GameState,
 )
 from core.telemetry.diagnostics import DiagnosticRecorder
 
@@ -45,6 +49,34 @@ def _axis(msg) -> AxisFeedback:
     )
 
 
+def _f(obj, name: str) -> Optional[float]:
+    if obj is None or not hasattr(obj, name):
+        return None
+    try:
+        return float(getattr(obj, name))
+    except Exception:
+        return None
+
+
+def _b(obj, name: str) -> Optional[bool]:
+    if obj is None or not hasattr(obj, name):
+        return None
+    try:
+        return bool(getattr(obj, name))
+    except Exception:
+        return None
+
+
+def _s(obj, name: str) -> Optional[str]:
+    if obj is None or not hasattr(obj, name):
+        return None
+    try:
+        v = getattr(obj, name)
+        return str(v) if v else None
+    except Exception:
+        return None
+
+
 def _map_frame(frame, state: TelemetryState) -> TelemetryState:
     now_ms = int(time.time() * 1000)
     state.connected = True
@@ -60,8 +92,8 @@ def _map_frame(frame, state: TelemetryState) -> TelemetryState:
     state.game = GameState(present=game is not None)
     if game is not None:
         # Field names vary by schema/build; read defensively.
-        state.game.mode = str(getattr(game, "mode", "")) or state.game.mode
-        # Heuristic: some schemas expose menu/game state flags; keep optional.
+        state.game.mode = _s(game, "game_mode") or _s(game, "mode") or state.game.mode
+        state.game.state = _s(game, "state") or state.game.state
         for name in ("in_game", "is_in_game"):
             if hasattr(game, name):
                 state.game.in_game = bool(getattr(game, name))
@@ -72,26 +104,97 @@ def _map_frame(frame, state: TelemetryState) -> TelemetryState:
     vehicle = getattr(frame, "vehicle", None)
     state.vehicle = VehicleState(present=vehicle is not None)
     if vehicle is not None:
-        # Common path: vehicle.state.flight.instruments.g_meter (schema-dependent; defensive)
         vstate = getattr(vehicle, "state", None)
         flight = getattr(vstate, "flight", None) if vstate is not None else None
         instruments = getattr(flight, "instruments", None) if flight is not None else None
+        fstate = getattr(flight, "state", None) if flight is not None else None
+
+        # Identity
+        state.vehicle.vehicle_name = _s(vstate, "name")
+        state.vehicle.class_name = _s(vstate, "class_name")
+        vtype = getattr(vstate, "type", None) if vstate is not None else None
+        state.vehicle.vehicle_type = str(vtype) if vtype is not None and str(vtype) != "" else None
+        if state.vehicle.vehicle_type:
+            vt = state.vehicle.vehicle_type.upper()
+            if "GROUND" in vt or "WHEELED" in vt or "GRAVLEV" in vt:
+                state.vehicle.is_ground_vehicle = True
+            elif "SPACESHIP" in vt or "SHIP" in vt:
+                state.vehicle.is_ground_vehicle = False
+
+        # Health / shields
+        state.vehicle.health = _f(vstate, "health")
+        shields = getattr(vstate, "shields", None) if vstate is not None else None
+        if shields is not None:
+            faces = getattr(shields, "faces", None)
+            face_list = [float(x) for x in faces] if faces is not None else []
+            state.vehicle.shields = ShieldsState(present=True, level=_f(shields, "level"), faces=face_list)
+
+        # Power
+        power = getattr(vstate, "power", None) if vstate is not None else None
+        if power is not None:
+            state.vehicle.power = PowerState(
+                present=True,
+                powerplants=_b(power, "powerplants"),
+                engines=_b(power, "engines"),
+                coolers=_b(power, "coolers"),
+                life_support=_b(power, "life_support"),
+                sensors=_b(power, "sensors"),
+                shield_emitters=_b(power, "shield_emitters"),
+                shield_generators=_b(power, "shield_generators"),
+                weapons=_b(power, "weapons"),
+            )
+
+        # Flight instruments
         g_meter = getattr(instruments, "g_meter", None) if instruments is not None else None
         if g_meter is not None:
-            try:
-                state.vehicle.g_meter = float(g_meter)
-            except Exception:
-                pass
-        # g limit names vary; try a few known-ish candidates without guessing semantics.
-        for attr in ("g_limit", "g_max", "max_g"):
-            if instruments is not None and hasattr(instruments, attr):
+            # g_meter can be a message (current/max) or a scalar depending on schema
+            if hasattr(g_meter, "current"):
+                state.vehicle.g_meter = _f(g_meter, "current")
+                state.vehicle.g_limit = _f(g_meter, "max") or state.vehicle.g_limit
+            else:
                 try:
-                    state.vehicle.g_limit = float(getattr(instruments, attr))
+                    state.vehicle.g_meter = float(g_meter)
                 except Exception:
                     pass
+        if instruments is not None:
+            state.vehicle.speed_mps = _f(instruments, "speed")
+            boost = getattr(instruments, "boost", None)
+            state.vehicle.flight = FlightState(
+                gear_deployed=_b(fstate, "gear"),
+                vtol_deployed=_b(fstate, "vtol"),
+                is_landed=_b(fstate, "is_landed"),
+                boost_ratio=_f(boost, "reserves") if boost is not None else None,
+                boost_engaged=_b(boost, "engaged") if boost is not None else None,
+                hydrogen_fuel=_f(instruments, "hydrogen_fuel"),
+                quantum_fuel=_f(instruments, "quantum_fuel"),
+                atmospheric_density=_f(instruments, "atmospheric_density"),
+                radar_altitude=_f(instruments, "radar_altitude"),
+                vertical_speed_mps=_f(instruments, "vertical_speed_indicator"),
+                heading_deg=_f(instruments, "heading"),
+            )
 
     weapons = getattr(frame, "weapons", None)
     state.weapons = WeaponsState(present=weapons is not None)
+    if weapons is not None:
+        state.weapons.preset_index = int(getattr(weapons, "preset_index", 0)) if hasattr(weapons, "preset_index") else None
+        settings = getattr(weapons, "settings", None)
+        state.weapons.gimbals_locked = _b(settings, "gimbals_locked")
+        wlist = []
+        for w in getattr(weapons, "weapons", []) or []:
+            wlist.append(WeaponSummary(
+                name=_s(w, "name") or "",
+                is_powered=_b(w, "is_powered"),
+                ready_to_fire=_b(w, "ready_to_fire"),
+                contained_in_preset=_b(w, "contained_in_preset"),
+            ))
+        state.weapons.weapons = wlist
+        for cm in getattr(weapons, "countermeasures", []) or []:
+            ctype = str(getattr(cm, "type", ""))
+            amt = getattr(cm, "amount", None)
+            if "DECOY" in ctype.upper():
+                state.weapons.decoy_count = int(amt) if amt is not None else None
+            elif "NOISE" in ctype.upper():
+                state.weapons.noise_count = int(amt) if amt is not None else None
 
     ff = getattr(frame, "force_feedback", None)
     if ff is None:
