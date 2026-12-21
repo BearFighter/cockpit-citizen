@@ -12,12 +12,32 @@ from google.protobuf.message import Message
 
 def message_to_dict(msg: Message) -> Dict[str, Any]:
     """Convert protobuf message to dict, preserving field names as proto names."""
-    return MessageToDict(
-        msg,
-        preserving_proto_field_name=True,
-        including_default_value_fields=False,
-        use_integers_for_enums=False,
-    )
+    # protobuf>=5 renamed including_default_value_fields -> always_print_fields_with_no_presence
+    kwargs = dict(preserving_proto_field_name=True, use_integers_for_enums=False)
+    try:
+        return MessageToDict(msg, including_default_value_fields=False, **kwargs)
+    except TypeError:
+        try:
+            return MessageToDict(msg, always_print_fields_with_no_presence=False, **kwargs)
+        except TypeError:
+            return MessageToDict(msg, **kwargs)
+
+
+def _is_repeated(desc) -> bool:
+    # protobuf upb (v5+) uses is_repeated; older API uses label == LABEL_REPEATED (3)
+    if hasattr(desc, "is_repeated"):
+        return bool(desc.is_repeated)
+    return getattr(desc, "label", None) == 3
+
+
+def _is_message(desc) -> bool:
+    # TYPE_MESSAGE == 11 in both APIs
+    if hasattr(desc, "type"):
+        try:
+            return desc.type == desc.TYPE_MESSAGE  # type: ignore[attr-defined]
+        except Exception:
+            return int(desc.type) == 11
+    return False
 
 
 def list_present_fields(msg: Message, prefix: str = "") -> list[str]:
@@ -25,12 +45,16 @@ def list_present_fields(msg: Message, prefix: str = "") -> list[str]:
     out: list[str] = []
     for desc, value in msg.ListFields():
         name = f"{prefix}.{desc.name}" if prefix else desc.name
-        if desc.label == desc.LABEL_REPEATED:
-            out.append(f"{name}[{len(value)}]")
+        if _is_repeated(desc):
+            try:
+                n = len(value)
+            except Exception:
+                n = 0
+            out.append(f"{name}[{n}]")
             # inspect first item for structure
-            if len(value) > 0 and hasattr(value[0], "ListFields"):
+            if n > 0 and hasattr(value[0], "ListFields"):
                 out.extend(list_present_fields(value[0], name + "[]"))
-        elif desc.type == desc.TYPE_MESSAGE:
+        elif _is_message(desc):
             out.append(name)
             out.extend(list_present_fields(value, name))
         else:
