@@ -54,7 +54,7 @@ A frame contains a header and optional sub-frames (presence varies by context):
 | `turret` | `TurretFrame` | present while operating a manned turret |
 | `actor` | `ActorFrame` | present while player character exists (vitals/location/...) |
 | `events` | `EventsFrame` | discrete events since last frame (spawn/death/seat enter/leave/...) |
-| `force_feedback` | `ForceFeedbackFrame` | force feedback / haptic data for input devices |
+| `force_feedback` | `ForceFeedbackFrame` | **Official CIG docs (5.0.4): "Not filled yet"** — cues for input devices: resistance on each axis, weapon recoil, stick shaker. Schema exists, but not emitted by current builds (confirmed by CIG docs + our live captures). |
 
 Some data changes rarely (e.g. contract revision); consumers should keep last received value.
 
