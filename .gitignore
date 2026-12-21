@@ -23,3 +23,7 @@ Thumbs.db
 
 # Secrets / local SC data
 *.passphrase
+
+# Downloaded SDK/tools
+/tools/starcitizen-sdk/
+
