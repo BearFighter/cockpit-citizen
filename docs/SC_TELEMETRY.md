@@ -5,7 +5,9 @@ This file records the **confirmed** SC telemetry facts this project relies on. W
 ## Sources (checked 2026-12-21)
 
 - CIG official SDK: https://github.com/cig-oss/starcitizen-sdk (`docs/telemetry-service.md`, proto/schema in SDK releases)
-- CIG developer docs (referenced by SDK): https://developers.robertsspaceindustries.com/sc/sdk/
+- CIG official API reference (5.0.4): https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/api/
+  - Telemetry overview: https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/telemetry/
+  - Package/messages: https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/api/sc-game-telemetry-v1/
 - sc-telemetry-deck API notes: https://github.com/Sokren/sc-telemetry-deck/blob/main/docs/api/game-telemetry-api.md
 - GameGlass data reference: https://gameglass.gg/games/star-citizen/data
 - Community proto/schema extraction example: https://github.com/Purzifal/sc_make_proto
