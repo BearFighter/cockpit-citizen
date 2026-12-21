@@ -1,15 +1,24 @@
 ﻿from __future__ import annotations
 
+import json
 import logging
 import sys
+from pathlib import Path
 
-from PySide6 import QtCore, QtWidgets
+# Make vendored/generated proto packages importable (sc.game.telemetry.v1.*)
+_ROOT = Path(__file__).resolve().parents[1]
+_VENDOR = _ROOT / "vendor" / "sc-telemetry-proto"
+if str(_VENDOR) not in sys.path:
+    sys.path.insert(0, str(_VENDOR))
+
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from core.ffb.backends.base import LogBackend
 from core.ffb.backends.directinput_backend import DirectInputFfbBackend
 from core.ffb.engine import FFBEngine
 from core.state.model import TelemetryState
 from core.telemetry.client import TelemetryClient, TelemetryConfig
+from core.telemetry.diagnostics import DiagnosticRecorder
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +34,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.backend = LogBackend()
         self.backend.open()
         self.client: TelemetryClient | None = None
+        self.recorder: DiagnosticRecorder | None = None
 
         root = QtWidgets.QWidget()
         self.setCentralWidget(root)
@@ -40,8 +50,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.pass_edit = QtWidgets.QLineEdit()
         self.pass_edit.setPlaceholderText("Telemetry passphrase (from in-game options)")
         self.pass_edit.setEchoMode(QtWidgets.QLineEdit.Password)
-        self.stub_edit = QtWidgets.QLineEdit("sc_telemetry_pb2_grpc")
-        self.req_edit = QtWidgets.QLineEdit("sc_telemetry_pb2")
+        self.stub_edit = QtWidgets.QLineEdit("sc.game.telemetry.v1.api_pb2_grpc")
+        self.req_edit = QtWidgets.QLineEdit("sc.game.telemetry.v1.api_pb2")
         form.addRow("Host", self.host_edit)
         form.addRow("Port", self.port_edit)
         form.addRow("Passphrase", self.pass_edit)
@@ -94,11 +104,32 @@ class MainWindow(QtWidgets.QMainWindow):
         tune.addRow("Backend status", self.backend_status)
         layout.addWidget(tuning)
 
+        # Diagnostics / telemetry dump
+        diag = QtWidgets.QGroupBox("Diagnostics (info dump / what's usable)")
+        diag_layout = QtWidgets.QVBoxLayout(diag)
+        diag_row = QtWidgets.QHBoxLayout()
+        self.record_check = QtWidgets.QCheckBox("Record JSONL telemetry dump while connected")
+        self.record_check.setChecked(True)
+        self.open_logs_btn = QtWidgets.QPushButton("Open logs folder")
+        self.diag_summary_label = QtWidgets.QLabel("Frames: 0 | Sections: - | Fields: 0")
+        self.diag_summary_label.setWordWrap(True)
+        diag_row.addWidget(self.record_check)
+        diag_row.addWidget(self.open_logs_btn)
+        diag_layout.addLayout(diag_row)
+        diag_layout.addWidget(self.diag_summary_label)
+        self.diag_text = QtWidgets.QPlainTextEdit()
+        self.diag_text.setReadOnly(True)
+        self.diag_text.setMaximumBlockCount(2000)
+        self.diag_text.setPlaceholderText("Live telemetry field paths / JSON summary will appear here when connected...")
+        diag_layout.addWidget(self.diag_text)
+        layout.addWidget(diag)
+
         layout.addStretch(1)
 
         self.connect_btn.clicked.connect(self.connect_telemetry)
         self.disconnect_btn.clicked.connect(self.disconnect_telemetry)
         self.backend_combo.currentIndexChanged.connect(self._change_backend)
+        self.open_logs_btn.clicked.connect(self._open_logs)
         for s in (self.master_slider, self.gunfire_slider, self.resistance_slider, self.damper_slider, self.shaker_slider):
             s.valueChanged.connect(self._sync_engine)
 
@@ -136,15 +167,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self.backend.open()
         self.backend_status.setText(self.backend.status())
 
+    def _open_logs(self) -> None:
+        logs = _ROOT / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(logs)))
+
     def connect_telemetry(self) -> None:
         cfg = TelemetryConfig(
             host=self.host_edit.text().strip() or "127.0.0.1",
             port=int(self.port_edit.value()),
             passphrase=self.pass_edit.text(),
-            stub_module=self.stub_edit.text().strip() or "sc_telemetry_pb2_grpc",
-            request_module=self.req_edit.text().strip() or "sc_telemetry_pb2",
+            stub_module=self.stub_edit.text().strip() or "sc.game.telemetry.v1.api_pb2_grpc",
+            request_module=self.req_edit.text().strip() or "sc.game.telemetry.v1.api_pb2",
         )
-        self.client = TelemetryClient(cfg, on_state=self._on_state)
+        self.recorder = DiagnosticRecorder(out_dir=_ROOT / "logs") if self.record_check.isChecked() else None
+        self.client = TelemetryClient(cfg, on_state=self._on_state, recorder=self.recorder)
         self.client.start()
         self.connect_btn.setEnabled(False)
         self.disconnect_btn.setEnabled(True)
@@ -153,6 +190,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def disconnect_telemetry(self) -> None:
         if self.client:
             self.client.stop()
+        if self.recorder:
+            try:
+                self.recorder.close()
+            except Exception:
+                pass
         self.connect_btn.setEnabled(True)
         self.disconnect_btn.setEnabled(False)
         self.status_label.setText("Disconnected")
@@ -169,6 +211,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._latest_state = None
         self._state_lock.unlock()
         if state is None:
+            # Still refresh diagnostics summary occasionally
+            self._refresh_diagnostics()
             return
         self.state = state
         self.status_label.setText(state.status)
@@ -195,6 +239,48 @@ class MainWindow(QtWidgets.QMainWindow):
             self.backend_status.setText(self.backend.status())
         except Exception as e:
             self.backend_status.setText(f"Backend error: {e}")
+
+        self._refresh_diagnostics()
+
+    def _refresh_diagnostics(self) -> None:
+        rec = self.recorder
+        if rec is None:
+            return
+        snap = rec.snapshot()
+        sections = ", ".join(snap.get("sections_seen", [])) or "-"
+        interesting = [f for f in snap.get("fields_seen", []) if any(k in f.lower() for k in (
+            "health", "damage", "shield", "hull", "armor", "part", "component", "temperature", "fuel", "power", "ammo", "missile"
+        ))]
+        interest_txt = f" | Interesting: {len(interesting)} fields" if interesting else ""
+        self.diag_summary_label.setText(
+            f"Frames: {snap.get('frames_seen', 0)} | Sections: {sections} | "
+            f"Unique fields seen: {snap.get('fields_seen_count', 0)}{interest_txt} | Log: {snap.get('jsonl_path', '')}"
+        )
+        # Show latest frame summary (field paths + trimmed JSON)
+        if rec.last_dict is not None and (rec.frames_seen % 10 == 0 or not hasattr(self, "_last_diag_frames")):
+            self._last_diag_frames = rec.frames_seen
+            paths = []
+            if rec.last_summary:
+                paths = rec.last_summary.field_paths
+            header = "PRESENT FIELD PATHS (this frame):\n" + "\n".join(paths[:400])
+            if len(paths) > 400:
+                header += f"\n... ({len(paths) - 400} more)"
+            # Also show full seen-fields list occasionally (useful for discovery)
+            if rec.frames_seen % 100 == 0 or not hasattr(self, "_seen_dumped"):
+                self._seen_dumped = True
+                seen = snap.get("fields_seen", [])
+                interesting = [f for f in seen if any(k in f.lower() for k in (
+                    "health", "damage", "shield", "hull", "armor", "part", "component", "temperature", "fuel", "power", "ammo", "missile", "engine", "thruster"
+                ))]
+                if interesting:
+                    header += "\n\nINTERESTING FIELDS (health/damage/shields/parts/etc):\n" + "\n".join(interesting)
+                header += "\n\nALL FIELDS SEEN SO FAR:\n" + "\n".join(seen[:800])
+                if len(seen) > 800:
+                    header += f"\n... ({len(seen)-800} more)"
+            body = json.dumps(rec.last_dict, ensure_ascii=False, indent=2)
+            if len(body) > 10000:
+                body = body[:10000] + "\n... (trimmed; full frame in JSONL log)"
+            self.diag_text.setPlainText(header + "\n\nLATEST FRAME (JSON):\n" + body)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         try:

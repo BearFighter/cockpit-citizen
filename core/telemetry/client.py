@@ -17,6 +17,7 @@ from core.state.model import (
     WeaponsState,
     GameState,
 )
+from core.telemetry.diagnostics import DiagnosticRecorder
 
 log = logging.getLogger(__name__)
 
@@ -26,9 +27,9 @@ class TelemetryConfig:
     host: str = "127.0.0.1"
     port: int = 2942
     passphrase: str = ""
-    # Import path for generated gRPC stubs, e.g. "telemetry_pb2_grpc"
-    stub_module: str = "sc_telemetry_pb2_grpc"
-    request_module: str = "sc_telemetry_pb2"
+    # Import path for generated gRPC stubs (vendored CIG SDK proto, generated).
+    stub_module: str = "sc.game.telemetry.v1.api_pb2_grpc"
+    request_module: str = "sc.game.telemetry.v1.api_pb2"
     # gRPC stub class / method names (CIG SDK naming)
     stub_class: str = "GameTelemetryServiceStub"
     stream_method: str = "TelemetryStream"
@@ -135,9 +136,15 @@ class TelemetryClient:
     See docs/SC_TELEMETRY.md and scripts/generate_proto.ps1.
     """
 
-    def __init__(self, config: TelemetryConfig, on_state: Optional[Callable[[TelemetryState], None]] = None):
+    def __init__(
+        self,
+        config: TelemetryConfig,
+        on_state: Optional[Callable[[TelemetryState], None]] = None,
+        recorder: Optional[DiagnosticRecorder] = None,
+    ):
         self.config = config
         self.on_state = on_state
+        self.recorder = recorder
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._state = TelemetryState()
@@ -155,6 +162,11 @@ class TelemetryClient:
 
     def stop(self) -> None:
         self._stop.set()
+        if self.recorder is not None:
+            try:
+                self.recorder.close()
+            except Exception:
+                pass
 
     def _emit(self) -> None:
         if self.on_state:
@@ -199,6 +211,11 @@ class TelemetryClient:
         for frame in stream_fn(request, metadata=metadata or None):
             if self._stop.is_set():
                 break
+            if self.recorder is not None:
+                try:
+                    self.recorder.record(frame)
+                except Exception:
+                    log.exception("Diagnostic record failed")
             self._state = _map_frame(frame, self._state)
             self._emit()
 
