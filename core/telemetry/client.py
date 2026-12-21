@@ -201,7 +201,10 @@ class TelemetryClient:
 
         metadata = []
         if self.config.passphrase:
+            # CIG SDK docs mention x-game-telemetry-passphrase; live server may also
+            # require/accept Authorization Bearer. Send both for compatibility.
             metadata.append(("x-game-telemetry-passphrase", self.config.passphrase))
+            metadata.append(("authorization", f"Bearer {self.config.passphrase}"))
 
         self._state.status = f"Connecting to {target}..."
         self._state.error = None
