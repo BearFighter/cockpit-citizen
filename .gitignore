@@ -30,3 +30,5 @@ Thumbs.db
 /config.json
 /_tmp_*.py
 
+/webui_layouts/
+

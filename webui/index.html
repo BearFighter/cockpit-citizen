@@ -1,0 +1,49 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cockpit Citizen - Telemetry Display</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">COCKPIT CITIZEN <span class="sub">Telemetry Display</span></div>
+    <div class="status" id="connStatus">Connecting...</div>
+    <div class="controls">
+      <label>Layout <select id="layoutSelect"></select></label>
+      <button id="loadLayoutBtn">Load</button>
+      <button id="saveLayoutBtn">Save</button>
+      <button id="saveAsBtn">Save As</button>
+      <button id="deleteLayoutBtn">Delete</button>
+      <span class="sep"></span>
+      <label class="toggle"><input type="checkbox" id="editMode" checked /> Edit mode</label>
+      <label>Grid <input type="number" id="gridSize" min="20" max="200" value="40" /></label>
+    </div>
+  </header>
+
+  <main class="main">
+    <aside class="palette" id="palette">
+      <h3>Widgets</h3>
+      <p class="hint">Drag onto the grid. In edit mode you can move/resize/remove.</p>
+      <div class="palette-list" id="paletteList"></div>
+      <hr />
+      <h3>Selected</h3>
+      <div id="props" class="props">
+        <div class="hint">Select a widget to edit.</div>
+      </div>
+    </aside>
+
+    <section class="canvas-wrap">
+      <div id="grid" class="grid"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span id="shipLine">No vehicle</span>
+    <span id="dataLine">No data</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

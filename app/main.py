@@ -25,6 +25,11 @@ from core.input.devices import list_joysticks_winmm
 from core.input.vjoy import VJoyDevice
 from app.widgets.mfd_widget import ShipStatusWidget
 
+try:
+    from core.web.server import TelemetryWebServer
+except Exception:
+    TelemetryWebServer = None  # optional dependency (aiohttp)
+
 log = logging.getLogger(__name__)
 
 
@@ -44,6 +49,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.client: TelemetryClient | None = None
         self.recorder: DiagnosticRecorder | None = None
         self._last_context: str | None = None
+        self.web_server = None
+        if TelemetryWebServer is not None:
+            try:
+                self.web_server = TelemetryWebServer(host="0.0.0.0", port=8765, webui_dir=_ROOT / "webui", layouts_dir=_ROOT / "webui_layouts")
+                self.web_server.start()
+            except Exception as e:
+                log.warning("Web server not started: %s", e)
+                self.web_server = None
 
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -75,9 +88,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.disconnect_btn = QtWidgets.QPushButton("Disconnect")
         self.disconnect_btn.setEnabled(False)
         self.devices_btn = QtWidgets.QPushButton("Detect devices")
+        self.web_btn = QtWidgets.QPushButton("Open Web Dashboard")
         btn_row.addWidget(self.connect_btn)
         btn_row.addWidget(self.disconnect_btn)
         btn_row.addWidget(self.devices_btn)
+        btn_row.addWidget(self.web_btn)
         form.addRow(btn_row)
         layout.addWidget(conn)
 
@@ -179,6 +194,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.save_profile_btn.clicked.connect(self._save_profile)
         self.load_profile_btn.clicked.connect(self._load_profile)
         self.devices_btn.clicked.connect(self._show_devices)
+        self.web_btn.clicked.connect(self._open_web_dashboard)
         for s in (self.master_slider, self.gunfire_slider, self.resistance_slider, self.damper_slider, self.shaker_slider):
             s.valueChanged.connect(self._sync_engine)
 
@@ -263,6 +279,9 @@ class MainWindow(QtWidgets.QMainWindow):
             lines.append(f"vJoy check error: {e}")
 
         QtWidgets.QMessageBox.information(self, "Devices", "\n".join(lines))
+
+    def _open_web_dashboard(self) -> None:
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl("http://localhost:8765/"))
 
     def connect_telemetry(self) -> None:
         self._sync_config_from_ui()
@@ -386,6 +405,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.backend_status.setText(f"Backend error: {e}")
 
         self._maybe_auto_switch_profile(state)
+        if self.web_server is not None:
+            try:
+                self.web_server.publish_state(state)
+            except Exception:
+                pass
         self._refresh_diagnostics()
 
     def _maybe_auto_switch_profile(self, state: TelemetryState) -> None:
@@ -469,6 +493,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.client.stop()
             if self.recorder:
                 self.recorder.close()
+            if self.web_server:
+                self.web_server.stop()
             self.backend.close()
         finally:
             super().closeEvent(event)
