@@ -125,7 +125,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.mfd_flight_label = QtWidgets.QLabel("-")
         self.mfd_power_label = QtWidgets.QLabel("-")
         self.mfd_weapons_label = QtWidgets.QLabel("-")
-        for lbl in (self.mfd_ship_label, self.mfd_health_label, self.mfd_shields_label, self.mfd_flight_label, self.mfd_power_label, self.mfd_weapons_label):
+        self.mfd_ann_label = QtWidgets.QLabel("-")
+        for lbl in (self.mfd_ship_label, self.mfd_health_label, self.mfd_shields_label, self.mfd_flight_label, self.mfd_power_label, self.mfd_weapons_label, self.mfd_ann_label):
             lbl.setWordWrap(True)
         mfd_form.addRow("Ship", self.mfd_ship_label)
         mfd_form.addRow("Health", self.mfd_health_label)
@@ -133,6 +134,7 @@ class MainWindow(QtWidgets.QMainWindow):
         mfd_form.addRow("Flight", self.mfd_flight_label)
         mfd_form.addRow("Power", self.mfd_power_label)
         mfd_form.addRow("Weapons/CM", self.mfd_weapons_label)
+        mfd_form.addRow("Annunciators", self.mfd_ann_label)
         mfd_layout.addLayout(mfd_form)
         layout.addWidget(mfd)
 
@@ -388,6 +390,12 @@ class MainWindow(QtWidgets.QMainWindow):
             )
         else:
             self.mfd_weapons_label.setText("-")
+        ann = v.annunciators or {}
+        if ann:
+            active = [k.upper() for k,val in ann.items() if val]
+            self.mfd_ann_label.setText(" ".join(active) if active else "CLEAR")
+        else:
+            self.mfd_ann_label.setText("-")
         self.ship_status_widget.set_state(state)
         ff = state.force_feedback
         self.ffb_label.setText(

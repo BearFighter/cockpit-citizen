@@ -49,6 +49,7 @@ def _state_to_dict(state: TelemetryState) -> Dict[str, Any]:
                 "atmospheric_density": v.flight.atmospheric_density, "radar_altitude": v.flight.radar_altitude,
                 "vertical_speed_mps": v.flight.vertical_speed_mps, "heading_deg": v.flight.heading_deg,
             },
+            "annunciators": v.annunciators,
         },
         "weapons": {
             "present": w.present, "gunfire_active": w.gunfire_active, "preset_index": w.preset_index,

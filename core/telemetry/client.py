@@ -144,6 +144,20 @@ def _map_frame(frame, state: TelemetryState) -> TelemetryState:
                 weapons=_b(power, "weapons"),
             )
 
+        # Annunciators (warning lamps) - schema names observed in dumps
+        ann = getattr(vstate, "annunciators", None) if vstate is not None else None
+        if ann is not None:
+            ann_map = {}
+            for name in ("hit","misl","prox","pwr","qdrv","radr","shld","thr","wpn","cool","eng","fuel","lock","door","gear"):
+                if hasattr(ann, name):
+                    val = getattr(ann, name)
+                    # can be bool or enum/int; treat truthy non-zero as active
+                    try:
+                        ann_map[name] = bool(int(val)) if not isinstance(val, bool) else bool(val)
+                    except Exception:
+                        ann_map[name] = bool(val)
+            state.vehicle.annunciators = ann_map
+
         # Flight instruments
         g_meter = getattr(instruments, "g_meter", None) if instruments is not None else None
         if g_meter is not None:

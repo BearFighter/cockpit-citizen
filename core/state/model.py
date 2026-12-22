@@ -84,6 +84,7 @@ class VehicleState:
     shields: ShieldsState = field(default_factory=ShieldsState)
     power: PowerState = field(default_factory=PowerState)
     flight: FlightState = field(default_factory=FlightState)
+    annunciators: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass

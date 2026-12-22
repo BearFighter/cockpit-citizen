@@ -28,6 +28,7 @@
     { type: 'weapons', label: 'Weapons' },
     { type: 'context', label: 'Context' },
     { type: 'atmo', label: 'Atmosphere' },
+    { type: 'annunciators', label: 'Annunciators' },
     { type: 'status', label: 'Status' },
     { type: 'static', label: 'Static Text' },
   ];
@@ -46,7 +47,7 @@
     const base = { id: uid(), type, x: snap(x), y: snap(y), w: 200, h: 100, title: '', text: '' };
     const sizes = {
       ship: [280,100], health:[220,100], shields:[320,140], speed:[180,100], gforce:[160,100], altitude:[180,100],
-      boost:[160,100], fuel:[260,120], power:[360,140], weapons:[360,140], context:[180,100], atmo:[160,100], status:[280,120], static:[220,100]
+      boost:[160,100], fuel:[260,120], power:[360,140], weapons:[360,140], context:[180,100], atmo:[160,100], annunciators:[360,120], status:[280,120], static:[220,100]
     };
     if (sizes[type]) { base.w = sizes[type][0]; base.h = sizes[type][1]; }
     if (type === 'static') { base.title = 'Note'; base.text = 'Static text'; }
@@ -129,6 +130,12 @@
       }
       case 'context': return { title: w.title || 'Context', value: getVal('context','-'), sub: getVal('status','') };
       case 'atmo': return { title: w.title || 'Atmosphere', value: fmtNum(fl.atmospheric_density, 2), sub: `Heading ${fmtNum(fl.heading_deg,0,'°')}` };
+      case 'annunciators': {
+        const ann = getVal('vehicle.annunciators', {}) || {};
+        const keys = Object.keys(ann);
+        const active = keys.filter(k=>ann[k]);
+        return { title: w.title || 'Annunciators', value: active.length ? active.join(' ').toUpperCase() : 'CLEAR', sub: keys.length ? keys.map(k=>`${k.toUpperCase()}:${ann[k]?'ON':'off'}`).join('  ') : 'No annunciator data' };
+      }
       case 'status': return { title: w.title || 'Status', value: getVal('connected') ? (getVal('receiving') ? 'LIVE' : 'CONNECTED') : 'OFFLINE', sub: getVal('error') || getVal('status','') };
       case 'static': return { title: w.title || 'Note', value: w.text || '', sub: '' };
       default: return { title: w.type, value: '-', sub: '' };
