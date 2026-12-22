@@ -24,7 +24,19 @@ jobs:
 
       - name: Build exe
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name cockpit-citizen app/main.py
+          pyinstaller --noconfirm --onefile --windowed --name cockpit-citizen `
+            --paths . `
+            --add-data "webui;webui" `
+            --add-data "profiles;profiles" `
+            --add-data "vendor;vendor" `
+            --add-data "docs;docs" `
+            --hidden-import sc.game.telemetry.v1.api_pb2 `
+            --hidden-import sc.game.telemetry.v1.api_pb2_grpc `
+            --hidden-import sc.game.telemetry.v1.types_pb2 `
+            --collect-submodules core `
+            --collect-submodules app `
+            --collect-submodules aiohttp `
+            app/main.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

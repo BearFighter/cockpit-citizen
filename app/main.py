@@ -6,8 +6,10 @@ import sys
 from pathlib import Path
 
 # Make vendored/generated proto packages importable (sc.game.telemetry.v1.*)
-_ROOT = Path(__file__).resolve().parents[1]
-_VENDOR = _ROOT / "vendor" / "sc-telemetry-proto"
+_BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+_RUNTIME_ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+_ROOT = _BUNDLE_ROOT  # bundled/read-only resources
+_VENDOR = _BUNDLE_ROOT / "vendor" / "sc-telemetry-proto"
 if str(_VENDOR) not in sys.path:
     sys.path.insert(0, str(_VENDOR))
 
@@ -40,8 +42,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setWindowTitle("COCKPIT CITIZEN // Star Citizen Sim Bridge")
         self.resize(980, 760)
 
-        self.config_path = _ROOT / "config.json"
+        self.config_path = _RUNTIME_ROOT / "config.json"
         self.cfg: AppConfig = load_config(self.config_path)
+        self.profiles_dir = _RUNTIME_ROOT / "profiles"
+        self.profiles_dir.mkdir(parents=True, exist_ok=True)
+        # seed bundled default profiles (first run / frozen exe)
+        bundled_profiles = _BUNDLE_ROOT / "profiles"
+        if bundled_profiles.exists():
+            for src in bundled_profiles.glob("*.json"):
+                dst = self.profiles_dir / src.name
+                if not dst.exists():
+                    try:
+                        dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+                    except Exception:
+                        pass
 
         self.state = TelemetryState()
         self.engine = FFBEngine()
@@ -53,7 +67,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.web_server = None
         if TelemetryWebServer is not None:
             try:
-                self.web_server = TelemetryWebServer(host="0.0.0.0", port=8765, webui_dir=_ROOT / "webui", layouts_dir=_ROOT / "webui_layouts")
+                self.web_server = TelemetryWebServer(host="0.0.0.0", port=8765, webui_dir=_BUNDLE_ROOT / "webui", layouts_dir=_RUNTIME_ROOT / "webui_layouts")
                 self.web_server.start()
             except Exception as e:
                 log.warning("Web server not started: %s", e)
@@ -236,14 +250,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.backend_status.setText(self.backend.status())
 
     def _save_profile(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save profile", str(_ROOT / "profiles"), "JSON (*.json)")
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save profile", str(self.profiles_dir), "JSON (*.json)")
         if not path:
             return
         save_profile(path, self.engine, name=Path(path).stem)
         self.status_label.setText(f"Saved profile: {path}")
 
     def _load_profile(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load profile", str(_ROOT / "profiles"), "JSON (*.json)")
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load profile", str(self.profiles_dir), "JSON (*.json)")
         if not path:
             return
         load_profile(path, self.engine)
@@ -256,7 +270,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.status_label.setText(f"Loaded profile: {path}")
 
     def _open_logs(self) -> None:
-        logs = _ROOT / "logs"
+        logs = _RUNTIME_ROOT / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(logs)))
 
@@ -296,7 +310,7 @@ class MainWindow(QtWidgets.QMainWindow):
             stub_module=self.cfg.stub_module,
             request_module=self.cfg.request_module,
         )
-        self.recorder = DiagnosticRecorder(out_dir=_ROOT / "logs") if self.record_check.isChecked() else None
+        self.recorder = DiagnosticRecorder(out_dir=_RUNTIME_ROOT / "logs") if self.record_check.isChecked() else None
         self.client = TelemetryClient(cfg, on_state=self._on_state, recorder=self.recorder)
         self.client.start()
         self.connect_btn.setEnabled(False)
@@ -428,7 +442,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not ctx or ctx == self._last_context:
             return
         self._last_context = ctx
-        profiles_dir = _ROOT / self.cfg.profiles_dir
+        profiles_dir = self.profiles_dir
         # Convention: context_<context>.json
         candidate = profiles_dir / f"context_{ctx}.json"
         if candidate.exists():
