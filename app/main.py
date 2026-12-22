@@ -24,6 +24,7 @@ from core.profiles.config import AppConfig, load_config, save_config
 from core.input.devices import list_joysticks_winmm
 from core.input.vjoy import VJoyDevice
 from app.widgets.mfd_widget import ShipStatusWidget
+from app.theme import SC_QSS
 
 try:
     from core.web.server import TelemetryWebServer
@@ -36,7 +37,7 @@ log = logging.getLogger(__name__)
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Cockpit Citizen")
+        self.setWindowTitle("COCKPIT CITIZEN // Star Citizen Sim Bridge")
         self.resize(980, 760)
 
         self.config_path = _ROOT / "config.json"
@@ -503,6 +504,8 @@ class MainWindow(QtWidgets.QMainWindow):
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     app = QtWidgets.QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setStyleSheet(SC_QSS)
     w = MainWindow()
     w.show()
     return app.exec()
